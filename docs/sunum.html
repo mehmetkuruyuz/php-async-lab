@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHP'de Asenkron</title>
+<style>
+  :root {
+    --bg: #0f1115; --fg: #e8e8ea; --muted: #9096a3; --accent: #7aa2f7;
+    --ok: #9ece6a; --bad: #f7768e; --line: #2a2e38; --card: #171a21;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--fg);
+    font: 22px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  .slide { position: absolute; inset: 0; padding: 7vh 8vw; display: none; flex-direction: column; justify-content: center; }
+  .slide.active { display: flex; }
+  h1 { font-size: 2.6em; line-height: 1.1; margin-bottom: .4em; }
+  h2 { font-size: 1.6em; margin-bottom: .8em; color: var(--accent); }
+  p, li { max-width: 46em; }
+  ul { list-style: none; }
+  li { padding: .3em 0 .3em 1.2em; position: relative; }
+  li::before { content: "–"; position: absolute; left: 0; color: var(--muted); }
+  .muted { color: var(--muted); }
+  .big { font-size: 1.4em; }
+  b, strong { color: #fff; }
+  code { font: .9em ui-monospace, Menlo, monospace; background: var(--card); padding: .1em .35em; border-radius: 4px; }
+  pre { font: .75em/1.5 ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line);
+    padding: 1em 1.2em; border-radius: 6px; overflow-x: auto; }
+  table { border-collapse: collapse; font-size: .8em; }
+  th, td { text-align: left; padding: .35em .9em; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; }
+  .stat { font-size: 2.4em; font-weight: 700; color: var(--accent); line-height: 1; }
+  .foot { position: fixed; bottom: 2vh; left: 8vw; right: 8vw; display: flex; justify-content: space-between;
+    font-size: .6em; color: var(--muted); }
+  .bar { position: fixed; top: 0; left: 0; height: 3px; background: var(--accent); transition: width .2s; }
+  @media (max-width: 700px) { html, body { font-size: 15px; } .cols { grid-template-columns: 1fr; } }
+
+  /* Konuşmacı notları: ekranda gizli; n = alt panel, p = sunucu penceresi */
+  .notes { display: none; }
+  #np { position: fixed; left: 0; right: 0; bottom: 0; max-height: 42vh; overflow-y: auto; display: none;
+    background: #0b0d11f2; border-top: 1px solid var(--line); padding: 1em 8vw 2.5em; font-size: .7em; z-index: 5; }
+  #np.on { display: block; }
+  #np .t, .pv .t { color: var(--accent); font-size: .85em; margin-bottom: .4em; }
+  #np .g, .pv .g { color: var(--muted); font-style: italic; margin-top: .5em; }
+  #np p, #np li { max-width: none; }
+
+  /* Yazdırma: her slayt bir sayfa, altında notu */
+  @media print {
+    @page { size: A4 landscape; margin: 12mm; }
+    html, body { overflow: visible; height: auto; background: #fff; color: #111; font-size: 13px; }
+    .bar, .foot, #np { display: none !important; }
+    .slide { position: static; display: block !important; padding: 0; break-after: page; }
+    h2, .stat, .t { color: #1f4fbf !important; }
+    b, strong { color: #000; }
+    .muted, th, .g { color: #555 !important; }
+    code, pre { background: #f2f2f2; border-color: #ddd; }
+    th, td { border-color: #ccc; }
+    .notes { display: block; margin-top: 1.5em; padding-top: 1em; border-top: 2px solid #999; font-size: .9em; }
+    .notes::before { content: "Konuşmacı notu"; display: block; font-weight: 700; margin-bottom: .3em; }
+  }
+</style>
+</head>
+<body>
+<div class="bar" id="bar"></div>
+
+<!-- 1 -->
+<section class="slide">
+  <p class="muted">Symfony 7.4 · 5 sunucu · 3 senaryo</p>
+  <h1>PHP'de Asenkron</h1>
+  <p class="big">Async PHP'yi hızlandırır mı? Neden yaparız, ne işe yarar?</p>
+  <ul style="margin-top:1em">
+    <li><b>Beklerken boş durmamak:</b> dış servis, DB, dosya cevabını beklerken diğer işleri başlatmak</li>
+    <li><b>Daha az worker ile daha çok istek:</b> bekleyen istek worker'ı kilitlemesin</li>
+    <li><b>Toplam süre en yavaş işe iner:</b> 10 × 500 ms, 5 sn yerine ~0,5 sn</li>
+    <li><b>Ağır hesabı çekirdeklere yaymak:</b> paralel çalışınca ~4 kat kısa süre</li>
+  </ul>
+  <p class="muted" style="margin-top:2em">@Mehmet · Kasım 2026</p>
+  <aside class="notes">
+<p class="t">~1 dk</p>
+<p>Bugün PHP'de asenkron ve paralel çalışmayı anlatacağım. Tek bir soruyla başlayalım: <b>async PHP'yi hızlandırır mı?</b> Kısa cevap: hayır, işlemciyi hızlandırmaz. Beklerken boş durmamızı sağlar.</p>
+<ul>
+<li>Dört maddeyi tek tek oku; en akılda kalanı: 10 × 500 ms'lik iş 5 sn yerine ~0,5 sn.</li>
+<li>Son madde farklı bir şey: ağır hesap. Orada async değil paralellik var, sonra ayıracağız.</li>
+</ul>
+<p class="g">Geçiş: "Peki bunu gerçek hayatta nerede kullanıyoruz?"</p>
+  </aside>
+</section>
+
+<!-- 2 -->
+<section class="slide">
+  <h2>Nerelerde kullanırız, neden kullanmalıyız?</h2>
+  <div class="cols">
+    <div>
+      <p><b>Nerelerde</b></p>
+      <ul>
+        <li>Bir sayfada birden çok dış API çağrısı (kargo, stok, döviz, harita)</li>
+        <li>Toplu HTTP işleri: webhook, fiyat çekme, sağlık kontrolü</li>
+        <li>WebSocket, uzun bağlantı, canlı bildirim</li>
+        <li>Rapor, görsel işleme, ağır hesap</li>
+        <li>Kuyruk worker'ları ve toplu veri işleme</li>
+      </ul>
+    </div>
+    <div>
+      <p><b>Neden</b></p>
+      <ul>
+        <li>Kullanıcı en yavaş servisi bekler, hepsinin toplamını değil</li>
+        <li>Aynı sunucu daha çok eşzamanlı isteği kaldırır</li>
+        <li>Bekleme CPU yemez; boşa giden worker zamanı geri kazanılır</li>
+        <li>Ağır iş tek çekirdeğe sıkışmaz</li>
+      </ul>
+    </div>
+  </div>
+  <p style="margin-top:1.2em">Async <b>beklemeyi üst üste bindirir</b>, işlemciyi çoğaltmaz. <span class="muted">I/O'da async, CPU'da paralellik.</span></p>
+  <aside class="notes">
+<p class="t">~2 dk</p>
+<p>Sol sütun somut örnekler. Bir ürün sayfası düşünün: kargo, stok, döviz servisine sırayla gidiyorsak kullanıcı üçünün toplamını bekliyor. Aynı anda gidersek en yavaşını bekliyor.</p>
+<ul>
+<li>Sağ sütun: kazanç hız değil, <b>worker zamanı</b>. Bekleyen worker başka isteğe bakamıyor.</li>
+<li>Alttaki cümle bütün sunumun özeti: <b>I/O'da async, CPU'da paralellik.</b> Bunu bir kez daha vurgula.</li>
+</ul>
+<p class="g">Geçiş: "Bunu ölçmek için üç soru sorduk."</p>
+  </aside>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <h2>Üç soru</h2>
+  <ul>
+    <li><b>Kaynak:</b> Her yöntem ne kadar RAM ve CPU harcıyor?</li>
+    <li><b>Çıktı:</b> Async çağrıdan elinize ne geçiyor, kod nasıl akıyor?</li>
+    <li><b>Uyum:</b> Hangi yöntem hangi sunucuda çalışıyor, çalışmıyorsa neden?</li>
+  </ul>
+  <p class="muted" style="margin-top:1.5em">Bu bir hız yarışı değil.</p>
+  <aside class="notes">
+<p class="t">~1 dk</p>
+<p>Burada beklentiyi ayarla: <b>bu bir hız yarışı değil.</b> "Hangisi en hızlı" diye sorulursa: I/O'da async yöntemlerin hepsi aynı süreye iniyor, fark bellekte ve kodun yazılışında.</p>
+<ul>
+<li>Kaynak: RAM ve CPU, ama doğru ölçülmüş hâliyle (8. slaytta tuzaklar).</li>
+<li>Çıktı: Promise mi, Future mı, düz sayı mı; kod nasıl okunuyor.</li>
+<li>Uyum: aynı kod her sunucuda çalışmıyor; çalışmıyorsa neden.</li>
+</ul>
+  </aside>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <h2>Düzenek</h2>
+  <table>
+    <tr><th>Port</th><th>Sunucu</th><th>Model</th></tr>
+    <tr><td>8281</td><td>PHP-FPM + nginx</td><td>Process havuzu, her istek sıfırdan</td></tr>
+    <tr><td>8282</td><td>FrankenPHP</td><td>Tek process, thread havuzu (ZTS)</td></tr>
+    <tr><td>8283</td><td>FrankenPHP worker</td><td>Kernel bellekte kalır</td></tr>
+    <tr><td>8284</td><td>RoadRunner</td><td>Go sunucu + kalıcı PHP process'leri</td></tr>
+    <tr><td>8285</td><td>Swoole</td><td>PHP içinde event loop + coroutine</td></tr>
+  </table>
+  <p class="muted" style="margin-top:1em">Hepsinde 4 worker · panel <code>localhost:8280</code> · Apple Silicon, Docker/OrbStack</p>
+  <aside class="notes">
+<p class="t">~1,5 dk</p>
+<p>Aynı Symfony 7.4 kodu beş sunucuda. Fark PHP'nin process'i nasıl yaşattığında.</p>
+<ul>
+<li><b>FPM:</b> klasik referans; fork çalışır, thread yok (NTS).</li>
+<li><b>FrankenPHP:</b> tek process içinde thread'ler (ZTS). Gerçek thread sadece burada var, ama fork ve sinyaller tehlikeli.</li>
+<li><b>FrankenPHP worker:</b> kernel bellekte kalıyor, durum istekler arasında taşınıyor.</li>
+<li><b>RoadRunner:</b> kalıcı ama NTS; fork var, thread yok.</li>
+<li><b>Swoole:</b> event loop sunucunun kendisi; bekleyen istek worker'ı meşgul etmiyor.</li>
+</ul>
+<p>Hepsinde 4 worker, karşılaştırma adil olsun diye. Sayılar 2 Kasım'da bu makinede, 3 turun medyanı.</p>
+  </aside>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <h2>I/O: 10 istek × 500 ms</h2>
+  <div class="cols">
+    <div>
+      <div class="stat">5098 → ~515 ms</div>
+      <p class="muted" style="margin-top:.6em">sync merdiven, async üst üste 10 çubuk</p>
+      <p style="margin-top:1em">CPU her yöntemde <b>4–14 ms</b>. Sorun CPU değil, worker'ın 5 sn meşgul kalması.</p>
+    </div>
+    <table>
+      <tr><th>Yöntem</th><th>Bellek (KB)</th><th>Elinize geçen</th></tr>
+      <tr><td>curl-multi</td><td class="n">29</td><td>CurlHandle</td></tr>
+      <tr><td>guzzle</td><td class="n">177</td><td>Promise</td></tr>
+      <tr><td>fiber</td><td class="n">239</td><td>Fiber</td></tr>
+      <tr><td>symfony-http-client</td><td class="n">288</td><td>CurlResponse</td></tr>
+      <tr><td>amphp</td><td class="n">917</td><td>Amp\Future</td></tr>
+      <tr><td>swoole-coroutine</td><td class="n">1472</td><td>int</td></tr>
+      <tr><td>reactphp</td><td class="n">1479</td><td>Promise</td></tr>
+    </table>
+  </div>
+  <aside class="notes">
+<p class="t">~2,5 dk</p>
+<p>10 istek, her biri 500 ms bekleyen bir servise. Sync 5,1 sn; async yöntemlerin <b>hepsi</b> ~515 ms'ye iniyor, yani en yavaş isteğe.</p>
+<ul>
+<li>Asıl şaşırtıcı sayı CPU: 5 saniyelik beklemede bile <b>4–14 ms</b>. Process uyuyor. Sync'in sorunu CPU değil, worker'ın 5 sn kilitli kalması.</li>
+<li>Bellek kütüphanenin büyüklüğüyle orantılı: curl-multi 29 KB, ReactPHP/amphp ~1–1,5 MB. Bunun çoğu sınıf yükleme, istek başına değil.</li>
+<li>Sağ sütun "elinize geçen": Guzzle Promise, amphp Future, Swoole düz bir int (coroutine id).</li>
+<li>fiber ve curl-multi kütüphanesiz, elle yazıldı: kütüphanelerin içinde ne olduğunu görmek için.</li>
+</ul>
+<p>Swoole notu: diğerleri tek isteğin içinde async; Swoole'da beklerken aynı worker başka isteğe cevap veriyor.</p>
+  </aside>
+</section>
+
+<!-- 6 -->
+<section class="slide">
+  <h2>amphp vs ReactPHP</h2>
+  <ul>
+    <li><code>Amp\async()</code> fiber'ı <b>sıraya koyar</b>, hemen başlatmaz.</li>
+    <li>ReactPHP <code>async()()</code> fiber'ı <b>hemen başlatır</b>.</li>
+    <li>Fark panelde log satırlarında görünüyor.</li>
+  </ul>
+  <aside class="notes">
+<p class="t">~1 dk</p>
+<p>İkisi de Fiber tabanlı ama davranışları farklı.</p>
+<ul>
+<li>amphp log'u: "10 future oluştu, fiber'lar henüz başlamadı". Siz beklemeye geçince başlıyorlar.</li>
+<li>ReactPHP log'u: "fiber başladı ve ilk await'te durdu".</li>
+</ul>
+<p>Pratikte önemi: yan etki sırası. Future oluşturduktan sonra araya senkron iş koyarsanız amphp'de istek henüz gitmemiş olur. Demoda panelde log satırlarını göster.</p>
+  </aside>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <h2>Boşta bekleyen görevin bedeli</h2>
+  <table>
+    <tr><th>Yöntem</th><th>PHP (KB)</th><th>İşletim sistemi (KB)</th></tr>
+    <tr><td>swoole-coroutine</td><td class="n">9,2</td><td class="n">27 (RSS)</td></tr>
+    <tr><td>fiber</td><td class="n">16,8</td><td class="n">20,8 (RSS)</td></tr>
+    <tr><td>amphp</td><td class="n">20,6</td><td class="n">25,4 (RSS)</td></tr>
+    <tr><td>reactphp</td><td class="n">28,6</td><td class="n">33,0 (RSS)</td></tr>
+    <tr><td>fork</td><td class="n">0</td><td class="n">~230 (PSS)</td></tr>
+    <tr><td>thread</td><td class="n">0,3</td><td class="n">~630 (RSS)</td></tr>
+  </table>
+  <p style="margin-top:1em">1000 fiber ≈ 20 MB · thread fiber'dan ~30 kat pahalı</p>
+  <aside class="notes">
+<p class="t">~2 dk</p>
+<p>Hiç iş yok, sadece bekleme. Bekleyen tek bir görev RAM'de ne kadar yer tutuyor? Ölçüm görevler <b>hâlâ beklerken</b> alındı, görev sayısına bölündü; her yöntemden önce sunucu yeniden başlatıldı.</p>
+<ul>
+<li>Fiber ~20 KB: 1000 bekleyen görev ~20 MB. 10.000 görev bile ~200 MB.</li>
+<li>Kütüphaneler fiber'ın üstüne ekliyor: amphp +4 KB, ReactPHP +12 KB (timer + promise).</li>
+<li>Thread ~630 KB: fiber'dan ~30 kat pahalı, çünkü her thread'in içinde baştan kurulmuş bir PHP var.</li>
+<li>Thread ve fork 64 ile sınırlı tutuldu, pahalı oldukları için.</li>
+</ul>
+<p class="g">Geçiş: "Bu tablodaki iki sayı dikkat çekiyor, onları açalım."</p>
+  </aside>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <h2>Ölçüm yanıltabilir</h2>
+  <div class="cols">
+    <div><div class="stat">640 MB → 15 MB</div><p class="muted" style="margin-top:.6em">64 fork çocuğu: RSS toplamı vs PSS toplamı. Paylaşılan sayfalar RSS'te tekrar sayılıyor.</p></div>
+    <div><div class="stat">9,2 → 27 KB</div><p class="muted" style="margin-top:.6em">Swoole coroutine: <code>memory_get_usage()</code> C yığınını görmüyor.</p></div>
+  </div>
+  <aside class="notes">
+<p class="t">~1,5 dk</p>
+<p>Ölçüm tuzakları. Benim en sevdiğim slayt, çünkü burada yanlış sonuca varmak çok kolay.</p>
+<ul>
+<li><b>Fork:</b> 64 çocuğun RSS toplamı ~640 MB görünüyor, gerçek ~15 MB. Çocuk ebeveynin sayfalarını paylaşıyor (copy-on-write); RSS bunları her çocukta yeniden sayıyor. Doğru sayı PSS: çocuk başına ~230 KB.</li>
+<li>Ebeveyn büyüdükçe çocuk pahalılaşıyor: yeniden başlatmadan önce çocuk başına ~700 KB görmüştük.</li>
+<li><b>Swoole:</b> <code>memory_get_usage()</code> 9 KB diyor, RSS 27 KB. C yığını PHP belleğinde görünmüyor. Sadece PHP belleğine bakmak yanıltır.</li>
+</ul>
+  </aside>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <h2>CPU: 2.000.000'a kadar asal, 4 işçi</h2>
+  <table>
+    <tr><th>Yöntem</th><th>Sunucu</th><th>Süre (ms)</th><th>Toplam CPU</th><th>Çekirdek</th></tr>
+    <tr><td>sync</td><td>php-fpm</td><td class="n">1243</td><td class="n">1241</td><td class="n">1,00×</td></tr>
+    <tr><td>fiber</td><td>php-fpm</td><td class="n">1248</td><td class="n">1246</td><td class="n">1,00×</td></tr>
+    <tr><td>fork</td><td>php-fpm</td><td class="n">320</td><td class="n">1275</td><td class="n">3,98×</td></tr>
+    <tr><td>spatie-async</td><td>php-fpm</td><td class="n">354</td><td class="n">1402</td><td class="n">3,95×</td></tr>
+    <tr><td>parallel</td><td>frankenphp</td><td class="n">381</td><td class="n">1515</td><td class="n">3,98×</td></tr>
+    <tr><td>symfony-process</td><td>php-fpm</td><td class="n">407</td><td class="n">1598</td><td class="n">3,97×</td></tr>
+  </table>
+  <p style="margin-top:1em">Fiber CPU işinde hiçbir şey kazandırmıyor. Toplam CPU farkı = açılış maliyeti. ZTS bedeli ~%20.</p>
+  <aside class="notes">
+<p class="t">~2,5 dk</p>
+<p>Şimdi beklenecek bir şey yok: 2 milyona kadar asal sayıyoruz. Async burada işe yaramaz.</p>
+<ul>
+<li><b>Fiber = sync:</b> aynı süre, aynı CPU, 1 çekirdek. Zaman çizelgesinde paralel görünüyor ama hepsi tek çekirdekte sırayla.</li>
+<li>Gerçek paralellik ~4 kat: 1243 → 320 ms. Toplam CPU neredeyse aynı; aynı iş dört yerde.</li>
+<li>"Çekirdek" sütunu = toplam CPU / duvar saati. 3,98× = %398 CPU, top'ta gördüğünüz gibi.</li>
+<li>Toplam CPU farkı açılış maliyeti: fork +34 ms, spatie +160 ms, symfony-process +355 ms (her işçi Symfony kernel'ini baştan kuruyor, ~90 ms/işçi).</li>
+<li>ZTS bedeli: FrankenPHP'de aynı tek çekirdekli iş ~%20 yavaş (1495'e karşı 1243 ms).</li>
+</ul>
+  </aside>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <h2>Hangi yöntem nerede çalışıyor</h2>
+  <table>
+    <tr><th>Yöntem</th><th>fpm</th><th>franken</th><th>franken-w</th><th>rr</th><th>swoole</th></tr>
+    <tr><td>fiber, reactphp, amphp, guzzle, curl-multi</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td></tr>
+    <tr><td>swoole-coroutine</td><td class="bad">—</td><td class="bad">—</td><td class="bad">—</td><td class="bad">—</td><td class="ok">✓</td></tr>
+    <tr><td>thread / parallel / amphp-thread</td><td class="bad">—</td><td class="ok">✓</td><td class="ok">✓</td><td class="bad">—</td><td class="bad">—</td></tr>
+    <tr><td>fork</td><td class="ok">✓</td><td class="bad">—</td><td class="bad">—</td><td class="ok">✓</td><td class="bad">—</td></tr>
+    <tr><td>amphp-process, symfony-process</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td></tr>
+    <tr><td>spatie-async</td><td class="ok">✓</td><td class="bad">—</td><td class="bad">—</td><td class="ok">✓</td><td class="bad">—</td></tr>
+  </table>
+  <p class="muted" style="margin-top:1em">Çalışmayan her kombinasyon 501 + gerekçe döndürüyor.</p>
+  <aside class="notes">
+<p class="t">~2 dk</p>
+<p>Uyum tablosu. Kırmızıların gerekçesi:</p>
+<ul>
+<li><b>Thread:</b> ext-parallel sadece ZTS PHP'de derleniyor; burada sadece FrankenPHP ZTS.</li>
+<li><b>Fork FrankenPHP'de yok:</b> process'in içinde Go runtime ve bir sürü thread var; fork sadece çağıran thread'i kopyalıyor, Go yarım kalıyor.</li>
+<li><b>Swoole'da fork/spatie yok:</b> worker'da <code>pcntl_waitpid()</code> kapalı, çocuklar toplanamıyor.</li>
+<li>Yeşil satırlar: fiber tabanlılar ve proc_open ile yeni php açanlar her yerde çalışıyor.</li>
+</ul>
+<p>Çalışmayan kombinasyon sessizce bozulmuyor; 501 ve gerekçe dönüyor.</p>
+  </aside>
+</section>
+
+<!-- 11 -->
+<section class="slide">
+  <h2>Yakalanan tuzaklar</h2>
+  <ul>
+    <li><b>spatie/async FrankenPHP'de</b> 3 denemenin birinde segfault (exit 139)</li>
+    <li><b>Fork edilen çocuk <code>exit()</code> ile çıkınca</b> FastCGI soketine yazıyor → SIGKILL</li>
+    <li><b>Swoole coroutine içinde exception</b> dışarı çıkmıyor, worker düşüyor</li>
+    <li><b>Symfony HttpClient</b> aynı host'a 6 bağlantı → 10 istek 2 tura bölünüyor</li>
+    <li><b>spatie, pcntl yoksa</b> sessizce senkron çalışıyor</li>
+  </ul>
+  <aside class="notes">
+<p class="t">~2 dk</p>
+<p>Yolda yakaladığımız tuzaklar; her biri gerçek bir projede saatler yiyebilir.</p>
+<ul>
+<li><b>spatie FrankenPHP'de:</b> process geneli SIGCHLD handler kuruyor; sinyal başka thread'e düşünce segfault. Arkada istek varken 3 denemenin birinde exit 139.</li>
+<li><b>Fork + exit():</b> çocuk FPM'de FastCGI soketine yazıyor. Çözüm: çocuk kendini SIGKILL ile öldürüyor (<code>Lab/ForkGuard</code>).</li>
+<li><b>Swoole:</b> coroutine içindeki exception dışarı çıkmıyor, worker düşüyor. İçeride yakala, wait()'ten sonra fırlat.</li>
+<li><b>Symfony HttpClient:</b> aynı host'a 6 bağlantı; çözüm <code>max_host_connections</code>.</li>
+<li><b>spatie, pcntl yoksa</b> hata vermeden senkron çalışıyor; <code>Pool::isSupported()</code> ile kontrol et.</li>
+</ul>
+  </aside>
+</section>
+
+<!-- 12 -->
+<section class="slide">
+  <h2>Ne zaman ne</h2>
+  <table>
+    <tr><td>Symfony'de birkaç dış servis</td><td>Symfony HttpClient</td></tr>
+    <tr><td>Çok sayıda HTTP, eşzamanlılık sınırı</td><td>Guzzle Pool</td></tr>
+    <tr><td>HTTP dışında async (soket, DB, timer)</td><td>amphp / ReactPHP</td></tr>
+    <tr><td>Binlerce bekleyen bağlantı</td><td>Swoole</td></tr>
+    <tr><td>CPU işi, NTS sunucu</td><td>fork / symfony/process</td></tr>
+    <tr><td>CPU işi, FrankenPHP</td><td>amphp/parallel (thread)</td></tr>
+    <tr><td>Ağır işi istekten ayırmak</td><td>Messenger + kuyruk</td></tr>
+    <tr><td>Web isteği içinde spatie/async</td><td class="bad">kaçının</td></tr>
+  </table>
+  <aside class="notes">
+<p class="t">~1,5 dk</p>
+<p>Eve götürülecek tablo. Her satıra bir cümle:</p>
+<ul>
+<li>Symfony'deyseniz önce HttpClient: ek paket yok, CPU ve bellek düşük.</li>
+<li>Çok HTTP ve eşzamanlılık sınırı lazımsa Guzzle Pool.</li>
+<li>HTTP dışı async (soket, DB, timer): amphp ya da ReactPHP.</li>
+<li>Binlerce bekleyen bağlantı: Swoole.</li>
+<li>CPU işi: NTS'de fork / symfony-process, FrankenPHP'de amphp/parallel.</li>
+<li>Kullanıcının hiç beklememesi gerekiyorsa Messenger + kuyruk (bu projede ölçülmedi, söyle).</li>
+<li>Web isteği içinde spatie/async: kaçının.</li>
+</ul>
+  </aside>
+</section>
+
+<!-- 13 -->
+<section class="slide">
+  <h2>Demo</h2>
+<pre>cd ~/Documents/Applications/Projects/php-async-lab
+./start.sh                 # kur, başlat, kontrol et
+open http://localhost:8280
+
+curl 'http://localhost:8285/api/io/amphp?requests=10&amp;ms=500'
+curl 'http://localhost:8282/api/idle/thread?tasks=64&amp;ms=300'
+curl 'http://localhost:8281/api/cpu/fork?limit=2000000&amp;workers=4'</pre>
+  <p class="muted" style="margin-top:1em">Temiz bellek sayısı için önce <code>docker compose restart &lt;sunucu&gt;</code></p>
+  <aside class="notes">
+<p class="t">~3 dk</p>
+<p><b>Önceden:</b> <code>./start.sh</code> sunumdan önce çalışmış olsun (ilk derleme dakikalar sürer). <code>./start.sh status</code> ile hepsi ayakta mı bak.</p>
+<ul>
+<li>Panelde I/O → amphp, Swoole sunucusu: 10 çubuğun üst üste bindiğini göster; sonra sync'e geç, merdiveni göster.</li>
+<li>Log satırlarında amphp ile ReactPHP farkı (6. slayt).</li>
+<li>Boşta → thread, FrankenPHP: görev başı ~630 KB; sonra fiber ile ~20 KB'ı göster.</li>
+<li>CPU → fork, FPM: çekirdek 3,98×; fiber ile 1,00×.</li>
+<li>İstenirse bir 501 göster: fork'u FrankenPHP'de çalıştır, gerekçe metni dönüyor.</li>
+</ul>
+<p>Bellek sayısı tuhaf çıkarsa: kalıcı worker önceki isteğin belleğini kullanıyor; <code>docker compose restart &lt;sunucu&gt;</code>.</p>
+  </aside>
+</section>
+
+<!-- 14 -->
+<section class="slide">
+  <h1>Teşekkürler</h1>
+  <p class="big muted">Sorular?</p>
+  <aside class="notes">
+<p class="t">Kalan süre</p>
+<p>Olası sorular:</p>
+<ul>
+<li><b>"Hangisi en hızlı?"</b> I/O'da hepsi ~aynı; seçim bellek, ekosistem ve sunucu uyumuyla yapılır.</li>
+<li><b>"Laravel'de de geçerli mi?"</b> Yöntemler framework'ten bağımsız; sunucu kısıtları aynı.</li>
+<li><b>"Production'da Swoole?"</b> Kodun durum tutmaması gerekiyor (kalıcı worker); global/static'lere dikkat.</li>
+<li><b>"Neden Messenger ölçülmedi?"</b> İsteğin içinden çıkarıyor, karşılaştırılan şey farklı.</li>
+</ul>
+<p>Kaynak: README.md ve docs/ANLATIM.md.</p>
+  </aside>
+</section>
+
+<div class="foot"><span>PHP'de Asenkron</span><span id="num"></span></div>
+<div id="np"></div>
+
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  const notesOf = s => s.querySelector('.notes')?.innerHTML || '<p class="muted">Not yok.</p>';
+  const titleOf = s => (s.querySelector('h1, h2')?.textContent || '').trim();
+  const np = document.getElementById('np');
+  let i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1)) || 1) - 1));
+  let pw = null, started = null;
+
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => s.classList.toggle('active', k === i));
+    document.getElementById('num').textContent = (i + 1) + ' / ' + slides.length;
+    document.getElementById('bar').style.width = ((i + 1) / slides.length * 100) + '%';
+    history.replaceState(null, '', '#' + (i + 1));
+    np.innerHTML = notesOf(slides[i]);
+    renderPresenter();
+  }
+
+  // Sunucu penceresi: notlar + sıradaki slayt + süre. Yansıtılan ekranda slaytlar, laptopta bu pencere.
+  function openPresenter() {
+    if (pw && !pw.closed) { pw.focus(); return; }
+    pw = window.open('', 'sunucu', 'width=900,height=700');
+    if (!pw) return;
+    pw.document.write(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Sunucu görünümü</title>
+      <style>
+        body { margin: 0; padding: 24px 32px; background: #0f1115; color: #e8e8ea;
+          font: 20px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+        .top { display: flex; justify-content: space-between; align-items: baseline; color: #9096a3; font-size: .8em; }
+        #clock { font-size: 1.6em; color: #e8e8ea; font-variant-numeric: tabular-nums; cursor: pointer; }
+        h1 { font-size: 1.3em; margin: .4em 0 .6em; color: #7aa2f7; }
+        ul { padding-left: 1.2em; } li { margin: .25em 0; }
+        b { color: #fff; } code { font: .9em ui-monospace, Menlo, monospace; background: #171a21; padding: .1em .3em; border-radius: 4px; }
+        .t { color: #7aa2f7; font-size: .85em; } .g { color: #9096a3; font-style: italic; } .muted { color: #9096a3; }
+        #next { margin-top: 1.5em; padding-top: .8em; border-top: 1px solid #2a2e38; color: #9096a3; font-size: .8em; }
+      </style></head><body>
+      <div class="top"><span id="pos"></span><span id="clock" title="Sıfırlamak için tıkla">00:00</span></div>
+      <h1 id="cur"></h1><div id="notes"></div><div id="next"></div>
+      <p class="muted" style="font-size:.7em;margin-top:2em">← / → bu pencerede de çalışır · saate tıkla: sıfırla</p>
+      </body></html>`);
+    pw.document.close();
+    pw.document.addEventListener('keydown', onKey);
+    pw.document.getElementById('clock').onclick = () => { started = Date.now(); };
+    started = started || Date.now();
+    renderPresenter();
+  }
+
+  function renderPresenter() {
+    if (!pw || pw.closed) return;
+    const d = pw.document, next = slides[i + 1];
+    d.getElementById('pos').textContent = (i + 1) + ' / ' + slides.length;
+    d.getElementById('cur').textContent = titleOf(slides[i]);
+    d.getElementById('notes').innerHTML = notesOf(slides[i]);
+    d.getElementById('next').textContent = next ? 'Sıradaki: ' + titleOf(next) : 'Son slayt';
+  }
+
+  setInterval(() => {
+    if (!pw || pw.closed || !started) return;
+    const s = Math.floor((Date.now() - started) / 1000);
+    pw.document.getElementById('clock').textContent =
+      String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }, 1000);
+
+  function onKey(e) {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); show(i + 1); }
+    if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); show(i - 1); }
+    if (e.key === 'Home') show(0);
+    if (e.key === 'End') show(slides.length - 1);
+    if (e.key === 'f') document.documentElement.requestFullscreen?.();
+    if (e.key === 'n') np.classList.toggle('on');
+    if (e.key === 'p') openPresenter();
+  }
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('click', e => {
+    if (np.contains(e.target)) return;
+    show(e.clientX > innerWidth / 3 ? i + 1 : i - 1);
+  });
+  show(i);
+</script>
+</body>
+</html>

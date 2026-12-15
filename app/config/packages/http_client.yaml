@@ -1,0 +1,6 @@
+framework:
+    http_client:
+        # Varsayılan 6. Aynı host'a 10 istek atınca 4'ü sırada beklerdi.
+        max_host_connections: 50
+        default_options:
+            timeout: 30

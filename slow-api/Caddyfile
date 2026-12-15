@@ -1,0 +1,12 @@
+# Her istek kendi thread'inde bekler, yani gerçekten aynı anda 256 isteğe cevap verebilir.
+{
+	frankenphp {
+		num_threads 256
+	}
+	auto_https off
+}
+
+:80 {
+	root * /api
+	php_server
+}

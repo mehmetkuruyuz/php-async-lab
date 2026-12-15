@@ -1,0 +1,147 @@
+# PHP async laboratuvarı: aynı Symfony kodu, beş farklı PHP sunucusu.
+#
+#   docker compose up -d --build --wait
+#   open http://localhost:8280
+#
+#   8281  php-fpm + nginx     her istek sıfırdan, process havuzu
+#   8282  frankenphp          her istek sıfırdan, thread havuzu (ZTS)
+#   8283  frankenphp-worker   kernel bellekte kalır, thread'ler
+#   8284  roadrunner          Go sunucu + ayakta duran PHP process'leri
+#   8285  swoole              PHP içinde event loop + coroutine
+#
+# Hepsinde 4 PHP worker var.
+name: php-async-lab
+
+x-env: &env
+  APP_ENV: prod
+  APP_DEBUG: "0"
+  APP_SECRET: sadece-demo-icin
+
+x-php: &php
+  # Çökerse (ör. segfault, exit 139) Docker yeniden başlatır. ./start.sh status kaç kez olduğunu gösterir.
+  restart: unless-stopped
+  depends_on:
+    init:
+      condition: service_completed_successfully
+    slow-api:
+      condition: service_healthy
+
+x-health: &health
+  test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/ping"]
+  interval: 3s
+  retries: 40
+
+services:
+  slow-api:
+    image: dunglas/frankenphp:1-php8.4
+    restart: unless-stopped
+    command: ["frankenphp", "run", "--config", "/api/Caddyfile"]
+    volumes:
+      - ./slow-api:/api:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost/?ms=0"]
+      interval: 2s
+      retries: 20
+
+  # Tek seferlik: composer install + prod cache. Beş sunucu aynı anda cache yazmaya kalkmasın.
+  init:
+    build: { context: ., dockerfile: docker/franken/Dockerfile }
+    image: php-async-lab-franken
+    environment: *env
+    volumes:
+      - ./app:/app
+    command: ["sh", "-c", "composer install -n -q --no-progress && php bin/console cache:clear -q && echo hazir"]
+
+  php-fpm:
+    <<: *php
+    build: { context: ., dockerfile: docker/fpm/Dockerfile }
+    image: php-async-lab-fpm
+    environment: { <<: *env, LAB_SERVER: php-fpm }
+    command: ["php-fpm", "-R"]
+    volumes:
+      - ./app:/app
+
+  fpm:
+    image: nginx:1-alpine
+    restart: unless-stopped
+    volumes:
+      - ./docker/fpm/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./app/public:/app/public:ro
+    ports: ["8281:8080"]
+    depends_on: [php-fpm]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ping"]
+      interval: 3s
+      retries: 40
+
+  frankenphp:
+    <<: *php
+    image: php-async-lab-franken
+    environment: { <<: *env, LAB_SERVER: frankenphp }
+    command: ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
+    volumes:
+      - ./app:/app
+      - ./docker/franken/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports: ["8282:8080"]
+    healthcheck: *health
+
+  frankenphp-worker:
+    <<: *php
+    image: php-async-lab-franken
+    environment: { <<: *env, LAB_SERVER: frankenphp-worker }
+    command: ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
+    volumes:
+      - ./app:/app
+      - ./docker/franken/Caddyfile.worker:/etc/caddy/Caddyfile:ro
+    ports: ["8283:8080"]
+    healthcheck: *health
+
+  roadrunner:
+    <<: *php
+    build: { context: ., dockerfile: docker/roadrunner/Dockerfile }
+    image: php-async-lab-roadrunner
+    environment:
+      <<: *env
+      LAB_SERVER: roadrunner
+      APP_RUNTIME: Runtime\RoadRunnerSymfonyNyholm\Runtime
+    command: ["rr", "serve", "-c", "/etc/rr.yaml", "-w", "/app"]
+    volumes:
+      - ./app:/app
+      - ./docker/roadrunner/rr.yaml:/etc/rr.yaml:ro
+    ports: ["8284:8080"]
+    healthcheck: *health
+
+  swoole:
+    <<: *php
+    build: { context: ., dockerfile: docker/swoole/Dockerfile }
+    image: php-async-lab-swoole
+    environment:
+      <<: *env
+      LAB_SERVER: swoole
+      APP_RUNTIME: Runtime\Swoole\Runtime
+      # enable_coroutine: her istek bir coroutine içinde karşılanır.
+      # hook_flags 0: curl, PDO gibi çağrılar otomatik coroutine'e dönmesin. Symfony kernel'i buna hazır değil.
+      APP_RUNTIME_OPTIONS: '{"host":"0.0.0.0","port":8080,"settings":{"worker_num":4,"enable_coroutine":true,"hook_flags":0,"max_wait_time":30}}'
+    command: ["php", "public/index.php"]
+    volumes:
+      - ./app:/app
+    ports: ["8285:8080"]
+    healthcheck: *health
+
+  # Panel. /s/<sunucu>/ altındaki istekleri ilgili sunucuya aktarır, CORS derdi yok.
+  fe:
+    image: nginx:1-alpine
+    restart: unless-stopped
+    volumes:
+      - ./fe:/usr/share/nginx/html:ro
+      - ./fe/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: ["8280:80"]
+
+  # İsteğe bağlı: docker compose run --rm cli php bin/console ...
+  cli:
+    <<: *php
+    image: php-async-lab-franken
+    environment: { <<: *env, LAB_SERVER: cli }
+    volumes:
+      - ./app:/app
+    profiles: ["cli"]

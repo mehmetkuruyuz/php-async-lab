@@ -1,0 +1,16 @@
+# Worker modu: kernel bir kez kurulur, 4 thread onu istekler arasında tekrar kullanır.
+{
+	frankenphp {
+		num_threads 6
+		worker {
+			file /app/public/index.php
+			num 4
+		}
+	}
+	auto_https off
+}
+
+:8080 {
+	root * /app/public
+	php_server
+}

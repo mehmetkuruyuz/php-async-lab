@@ -1,0 +1,19 @@
+parameters:
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+
+    App\:
+        resource: '../src/'
+        exclude:
+            - '../src/Kernel.php'
+            # Ölçüm sınıfları ve thread/process içinde çalışan kod servis değil
+            - '../src/Lab/'
+            - '../src/Worker/'
+
+    App\Controller\LabController:
+        arguments:
+            $slowApiUrl: '%env(SLOW_API_URL)%'
+            $externalUrl: '%env(EXTERNAL_URL)%'

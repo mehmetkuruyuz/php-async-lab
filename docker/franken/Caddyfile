@@ -1,0 +1,12 @@
+# Klasik mod: her istekte kernel baştan kurulur.
+{
+	frankenphp {
+		num_threads 4
+	}
+	auto_https off
+}
+
+:8080 {
+	root * /app/public
+	php_server
+}

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PHP Async Lab</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>PHP Async Lab</h1>
+      <p>Aynı Symfony kodu, beş sunucu. Her yöntem ne kadar RAM ve CPU yiyor, çıktısı neye benziyor?</p>
+    </div>
+    <ul class="servers" id="servers"></ul>
+  </header>
+
+  <main>
+    <nav class="tabs" id="tabs" role="tablist"></nav>
+
+    <section class="panel">
+      <p class="intro" id="intro"></p>
+      <form class="controls" id="controls">
+        <div class="params" id="params"></div>
+        <fieldset class="pick">
+          <legend>Sunucular</legend>
+          <div id="serverPick"></div>
+        </fieldset>
+        <fieldset class="pick">
+          <legend>Yöntemler</legend>
+          <div id="methodPick"></div>
+        </fieldset>
+        <div class="actions">
+          <button type="submit" id="runAll">Seçilenleri çalıştır</button>
+          <button type="button" id="clear" class="ghost">Sonuçları temizle</button>
+          <span class="progress" id="progress"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="matrix-head">
+        <h2>Sonuçlar</h2>
+        <div class="metrics" id="metrics" role="radiogroup" aria-label="Gösterilen ölçü"></div>
+      </div>
+      <p class="hint" id="metricHint"></p>
+      <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
+      <p class="hint">Bir hücreye tıklayın: o çalıştırmanın akışı, zaman çizelgesi, çıktısı ve kodu aşağıda açılır. Boş hücreye tıklamak o tek yöntemi çalıştırır.</p>
+    </section>
+
+    <section class="panel detail" id="detail" hidden></section>
+  </main>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

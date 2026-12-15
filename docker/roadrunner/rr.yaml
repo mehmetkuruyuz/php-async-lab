@@ -1,0 +1,15 @@
+version: "3"
+
+server:
+  command: "php public/index.php"
+
+http:
+  address: 0.0.0.0:8080
+  pool:
+    num_workers: 4
+    allocate_timeout: 120s
+    destroy_timeout: 10s
+
+logs:
+  mode: production
+  level: warn
